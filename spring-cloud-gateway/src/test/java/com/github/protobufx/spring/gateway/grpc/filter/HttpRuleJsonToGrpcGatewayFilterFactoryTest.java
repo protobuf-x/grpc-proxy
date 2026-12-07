@@ -158,6 +158,56 @@ class HttpRuleJsonToGrpcGatewayFilterFactoryTest {
         assertEquals(responseBody, exchange.getResponse().getBodyAsString().block());
     }
 
+    @ParameterizedTest(name = "Query parameters are not mapped when the body is \"*\" - {0}")
+    @CsvSource({
+        "default path,'/example.echo.v1.EchoService/CreateSound?sound.sound_id=999&sound.type=VOICE','{\"sound\": {\"soundId\": \"123\"}}','example.echo.v1.EchoService/CreateSound','sound {\n  sound_id: \"123\"\n}\n'",
+        "custom path,'/sounds?sound.sound_id=999&sound.type=VOICE','{\"sound\": {\"soundId\": \"123\"}}','example.echo.v1.EchoService/CreateSound','sound {\n  sound_id: \"123\"\n}\n'",
+        "custom method,'/sounds/123:play?sound_name=query&soundName=query&sound_id=999','{\"soundName\": \"my music\"}','example.echo.v1.EchoService/PlaySound','sound_id: \"123\"\nsound_name: \"my music\"\n'"
+    })
+    void testQueryParametersIgnoredWhenBodyIsWildcard(String testCase, String path, String body, String expectedMethod, String expectedMessage) {
+        MockServerWebExchange exchange = ObjectMother.createRequestExchange(POST, path, body);
+        MockChannel<DynamicMessage> channel = ObjectMother.createResponseChannel(exchange, "{}");
+        GatewayFilter filter = ObjectMother.createHttpRuleJsonToGrpcFilter(channel);
+
+        StepVerifier.create(filter.filter(exchange, chain))
+                .verifyComplete();
+
+        assertEquals(expectedMethod, channel.requestMethodName());
+        assertEquals(expectedMessage, channel.requestMessage());
+    }
+
+    @Test
+    @DisplayName("Query parameters do not overwrite fields bound to the body field")
+    void testQueryParametersIgnoredForBodyField() {
+        MockServerWebExchange exchange = ObjectMother.createRequestExchange(PATCH, "/sounds/123?sound.type=VOICE&sound.sound_id=999",
+                "{\"sound\": {\"type\": \"SONG\"}}");
+        MockChannel<DynamicMessage> channel = ObjectMother.createResponseChannel(exchange, "{}");
+        GatewayFilter filter = ObjectMother.createHttpRuleJsonToGrpcFilter(channel);
+
+        StepVerifier.create(filter.filter(exchange, chain))
+                .verifyComplete();
+
+        assertEquals("example.echo.v1.EchoService/UpdateSound", channel.requestMethodName());
+        assertEquals("sound {\n  sound_id: \"123\"\n  type: SONG\n}\n", channel.requestMessage());
+    }
+
+    @ParameterizedTest(name = "Query parameters do not overwrite path variables - {0}")
+    @CsvSource({
+        "snake_case,'/sounds/123?sound_id=999&type=VOICE'",
+        "lowerCamelCase,'/sounds/123?soundId=999&type=VOICE'"
+    })
+    void testQueryParametersIgnoredForPathVariables(String testCase, String path) {
+        MockServerWebExchange exchange = ObjectMother.createRequestExchange(GET, path);
+        MockChannel<DynamicMessage> channel = ObjectMother.createResponseChannel(exchange, "{}");
+        GatewayFilter filter = ObjectMother.createHttpRuleJsonToGrpcFilter(channel);
+
+        StepVerifier.create(filter.filter(exchange, chain))
+                .verifyComplete();
+
+        assertEquals("example.echo.v1.EchoService/GetSound", channel.requestMethodName());
+        assertEquals("sound_id: \"123\"\ntype: VOICE\n", channel.requestMessage());
+    }
+
     @ParameterizedTest(name = "Mapping success - GetSoundCustomType with {0}")
     @CsvSource({
         "body,'/example.echo.v1.EchoService/GetSoundCustomType','{\"soundType\":\"VOICE\",\"fieldMask\":\"f1,f2\",\"createTime\":\"2020-10-05T12:34:56Z\",\"playTime\":\"186s\"}'",

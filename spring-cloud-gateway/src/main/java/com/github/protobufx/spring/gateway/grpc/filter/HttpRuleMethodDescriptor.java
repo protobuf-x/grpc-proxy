@@ -22,11 +22,13 @@ import org.springframework.web.util.pattern.PathPatternParser;
 import org.jspecify.annotations.Nullable;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static com.google.common.base.CaseFormat.LOWER_CAMEL;
 import static com.google.common.base.CaseFormat.LOWER_UNDERSCORE;
@@ -143,8 +145,48 @@ public class HttpRuleMethodDescriptor {
         return PATTERN_PARSER.parse(getPathPattern().replaceAll("\\{[^.}]+\\.", "{"));
     }
 
-    boolean isCustomHttpRule(String method, String path) {
-        return !(method.equals("POST") && path.equals(getDefaultPath()));
+    /**
+     * Selects the query parameters that google.api.http maps to the request message.
+     * When the body is "*" no query parameter is mapped; otherwise only fields bound to neither
+     * the path template nor the body are mapped, so query parameters never overwrite them.
+     */
+    MultiValueMap<String, String> getQueryParameters(MultiValueMap<String, String> queryParams) {
+        MultiValueMap<String, String> result = new LinkedMultiValueMap<>();
+        if (httpRule == null || httpRule.getBody().equals("*")) {
+            return result;
+        }
+        List<String> boundFieldPaths = getBoundFieldPaths();
+        queryParams.forEach((key, values) -> {
+            String fieldPath = toFieldPath(key);
+            if (boundFieldPaths.stream().noneMatch(bound -> overlaps(fieldPath, bound))) {
+                result.put(key, values);
+            }
+        });
+        return result;
+    }
+
+    private List<String> getBoundFieldPaths() {
+        List<String> boundFieldPaths = new ArrayList<>();
+        java.util.regex.Matcher matcher = PATH_VARIABLE.matcher(getPathPattern());
+        while (matcher.find()) {
+            boundFieldPaths.add(toFieldPath(matcher.group(1).split("=")[0]));
+        }
+        if (!httpRule.getBody().isEmpty()) {
+            boundFieldPaths.add(toFieldPath(httpRule.getBody()));
+        }
+        return boundFieldPaths;
+    }
+
+    private static String toFieldPath(String name) {
+        return Arrays.stream(name.split("\\."))
+                .map(segment -> LOWER_CAMEL.to(LOWER_UNDERSCORE, segment))
+                .collect(Collectors.joining("."));
+    }
+
+    private static boolean overlaps(String fieldPath, String boundFieldPath) {
+        return fieldPath.equals(boundFieldPath)
+                || fieldPath.startsWith(boundFieldPath + ".")
+                || boundFieldPath.startsWith(fieldPath + ".");
     }
 
     MethodDescriptor<DynamicMessage, DynamicMessage> toDynamicMessageMethodDescriptor() {

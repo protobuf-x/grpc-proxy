@@ -129,12 +129,10 @@ public class HttpRuleJsonToGrpcGatewayFilterFactory extends AbstractGatewayFilte
                     .defaultIfEmpty(defaultBuilder)
                     .flatMap(builder -> Mono.create(sink -> {
                         try {
-                            if (methodDescriptor.isCustomHttpRule(exchangeRequest.method(), exchangeRequest.path())) {
-                                if (methodDescriptor.containsPathVariable()) {
-                                    MultiValueMap<String, String> variables = methodDescriptor.getVariables(exchangeRequest.path());
-                                    builder.setFields(variables);
-                                }
-                                builder.setFields(exchangeRequest.queryParams());
+                            builder.setFields(methodDescriptor.getQueryParameters(exchangeRequest.queryParams()));
+                            if (methodDescriptor.containsPathVariable()) {
+                                MultiValueMap<String, String> variables = methodDescriptor.getVariables(exchangeRequest.path());
+                                builder.setFields(variables);
                             }
                         } catch (Exception e) {
                             sink.error(getRuntimeException(Status.INVALID_ARGUMENT.withCause(e), "Unable to parse request parameters"));
